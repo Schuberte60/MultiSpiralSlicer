@@ -21,6 +21,8 @@ set "GAP_TOLERANCE=0.3"
 set "BRIDGE_OPENINGS=15"
 rem Einwaerts-Stufen (z.B. Lufteinlass) als Rampe mit max. Winkel in Grad drucken (0 = aus, typisch 45)
 set "MAX_OVERHANG_ANGLE=45"
+rem Hoehenbaender ohne geschlossene Aussenwand bis FILL_MISSING_LAYERS mm aus den Nachbarschichten interpolieren (0 = aus)
+set "FILL_MISSING_LAYERS=10"
 rem Ohne GCODE_ORIGIN wird das Modell automatisch mittig auf das Bett gelegt (Z-min = 0).
 set "GCODE_ORIGIN="
 
