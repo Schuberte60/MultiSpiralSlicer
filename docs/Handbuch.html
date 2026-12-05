@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MultiSpiralSlicer – Handbuch</title>
+<style>
+  :root { --ink:#1d2430; --muted:#5b6575; --line:#d9dee6; --accent:#1f6feb; --bg:#ffffff; --soft:#f4f6f9; --warn:#fff6e0; --warnline:#e8b339; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif; color:var(--ink); background:var(--bg); }
+  .wrap { display:grid; grid-template-columns:250px 1fr; max-width:1200px; margin:0 auto; }
+  nav { position:sticky; top:0; align-self:start; height:100vh; overflow:auto; padding:28px 18px; border-right:1px solid var(--line); font-size:14px; }
+  nav b { display:block; margin-bottom:10px; font-size:15px; }
+  nav a { display:block; color:var(--muted); text-decoration:none; padding:3px 0; }
+  nav a.sub { padding-left:14px; font-size:13px; }
+  nav a:hover { color:var(--accent); }
+  main { padding:32px 48px 80px; max-width:900px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  .lead { color:var(--muted); margin:0 0 28px; }
+  h2 { font-size:22px; margin:44px 0 12px; padding-bottom:6px; border-bottom:2px solid var(--line); }
+  h3 { font-size:17px; margin:28px 0 8px; }
+  p { margin:8px 0 12px; }
+  code { font-family:Consolas, "Cascadia Mono", monospace; font-size:14px; background:var(--soft); padding:1px 5px; border-radius:4px; }
+  pre { background:#1e2430; color:#e6e9ef; padding:14px 16px; border-radius:8px; overflow:auto; font-size:13.5px; line-height:1.5; }
+  pre code { background:none; padding:0; color:inherit; }
+  table { width:100%; border-collapse:collapse; margin:10px 0 18px; font-size:14.5px; }
+  th, td { text-align:left; vertical-align:top; padding:7px 10px; border-bottom:1px solid var(--line); }
+  th { background:var(--soft); font-weight:600; }
+  td:first-child { white-space:nowrap; }
+  td.num { text-align:right; white-space:nowrap; }
+  .box { border-left:4px solid var(--accent); background:#eef4ff; padding:10px 14px; border-radius:6px; margin:14px 0; }
+  .warn { border-left-color:var(--warnline); background:var(--warn); }
+  .cards { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:14px 0; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  .card h4 { margin:0 0 6px; font-size:16px; }
+  ol li, ul li { margin:4px 0; }
+  @media (max-width:860px) { .wrap { grid-template-columns:1fr; } nav { display:none; } main { padding:20px; } .cards { grid-template-columns:1fr; } }
+  @media print { nav { display:none; } .wrap { display:block; } main { max-width:none; padding:0; } pre { white-space:pre-wrap; } h2 { page-break-after:avoid; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <b>MultiSpiralSlicer</b>
+  <a href="#ueberblick">1. Überblick</a>
+  <a href="#installation">2. Installation</a>
+  <a href="#multivase">3. Multi-Vase-Modus</a>
+  <a class="sub" href="#mv-start">Schnellstart</a>
+  <a class="sub" href="#mv-strategie">Bahnstrategie</a>
+  <a class="sub" href="#mv-reparatur">Defekte STL-Modelle</a>
+  <a class="sub" href="#mv-manschette">Manschette</a>
+  <a class="sub" href="#mv-parameter">Parameter</a>
+  <a href="#schicht">4. Schichtdruck</a>
+  <a class="sub" href="#sd-start">Schnellstart</a>
+  <a class="sub" href="#sd-manschette">Manschette oben/unten</a>
+  <a class="sub" href="#sd-parameter">Parameter</a>
+  <a href="#bericht">5. Bericht lesen</a>
+  <a href="#sicherheit">6. Grenzen &amp; Sicherheit</a>
+</nav>
+<main>
+
+<h1>MultiSpiralSlicer – Handbuch</h1>
+<p class="lead">Slicer für den Snapmaker A250 (Marlin-G-Code) · Stand Version 2.9.0, Dezember 2026</p>
+
+<h2 id="ueberblick">1. Überblick</h2>
+<p>Der MultiSpiralSlicer erzeugt aus einer STL-Datei einen vollständigen Druckauftrag (G-Code) für den Snapmaker A250. Es gibt zwei Druckarten:</p>
+<div class="cards">
+  <div class="card"><h4>Multi-Vase-Modus</h4>Vasenmodus mit mehreren Wänden. Die Außenwand läuft als nahtlose Spirale (keine sichtbare Z-Naht), die Innenwände werden dazwischen gedruckt. Ideal für dünnwandige Hohlkörper wie Rumpfsegmente.<br><b>Start:</b> <code>run_multivase.bat</code></div>
+  <div class="card"><h4>Schichtdruck</h4>Klassischer Druck Schicht für Schicht mit Wänden, Boden, Innenfüllung, Deckhaut und Brim.<br><b>Start:</b> <code>r-seg1.bat</code> oder <code>run_hubspin_a250.bat</code></div>
+</div>
+<p>Jeder Lauf schreibt in den Ordner <code>output</code>: den G-Code (<code>.gcode</code>), einen Prüfbericht (<code>.report.txt</code>) und im Multi-Vase-Modus zusätzlich ein Vorschaubild (<code>_preview.png</code>). Die STL-Datei selbst wird nie verändert.</p>
+
+<h2 id="installation">2. Installation (Windows)</h2>
+<ol>
+  <li>Projektordner <code>MultiSpiralSlicer</code> bereitstellen.</li>
+  <li>Einmalig <code>setup.bat</code> ausführen (richtet die Python-Umgebung <code>.venv</code> ein). Eine vorhandene <code>.venv</code> bleibt unverändert.</li>
+  <li>STL-Dateien in den Ordner <code>examples</code> legen.</li>
+  <li>Eine der Batchdateien doppelklicken, oder den Slicer aus dem Projektordner in PowerShell starten (Beispiele unten).</li>
+</ol>
+
+<h2 id="multivase">3. Multi-Vase-Modus</h2>
+
+<h3 id="mv-start">Schnellstart</h3>
+<p>Am einfachsten: <code>run_multivase.bat</code> mit einem Texteditor öffnen, oben die Einstellungen anpassen und dann doppelklicken. Die wichtigste Zeile ist das Modell:</p>
+<pre><code>set "MODEL_FILE=examples\R-Seg1_glatt.stl"
+set "WALLS=3"
+set "BRIDGE_OPENINGS=15"
+set "MAX_OVERHANG_ANGLE=45"
+set "FILL_MISSING_LAYERS=10"
+set "SLEEVE=none"          (none / top / bottom)</code></pre>
+<p>Gleicher Aufruf direkt in PowerShell (im Projektordner):</p>
+<pre><code>$env:PYTHONPATH = "$PWD\src"
+.\.venv\Scripts\python.exe -m multispiral_slicer .\examples\R-Seg1_glatt.stl --multi-vase `
+  --walls 3 --bridge-openings 15 --max-overhang-angle 45 --fill-missing-layers 10 `
+  --gcode-output .\output\R-Seg1_glatt_multivase.gcode</code></pre>
+<p>Ohne <code>--gcode-origin</code> wird das Modell automatisch mittig auf das Druckbett gelegt und auf Z = 0 abgesenkt.</p>
+
+<h3 id="mv-strategie">Bahnstrategie</h3>
+<ol>
+  <li><b>Außenwand:</b> echte Spirale – die Höhe steigt pro Umlauf gleichmäßig um eine Schichthöhe. Keine Naht, keine Stufe.</li>
+  <li><b>Innenwände:</b> nach jedem Außenumlauf fährt die Düse nach innen und druckt Wand 2 … N als flache Ringe. Deren Schichtwechsel ist von außen unsichtbar.</li>
+  <li><b>Rückweg:</b> kurze Leerfahrt (unter 2 mm, ohne Retraktion) zurück zur Außenspirale.</li>
+</ol>
+<p>Die Düse bewegt sich im Spiralteil nie nach unten; das wird bei jedem Lauf geprüft. Am Anfang entsteht ein Keil, am oberen Rand ein auslaufender Abschlussring.</p>
+<p>Gedruckt wird immer entlang der <b>größten äußeren Kontur</b>. Löcher und kleine Nebeninseln werden ignoriert und im Bericht gezählt. Der Spiralteil endet, wenn die Kontur zerfällt, die Wände nicht mehr hineinpassen oder <code>--max-height</code> erreicht ist.</p>
+
+<h3 id="mv-reparatur">Nicht wasserdichte / defekte STL-Modelle</h3>
+<p>Viele CAD-Exporte bestehen aus einzelnen Flächenstücken mit kleinen Spalten. Drei Werkzeuge helfen, ohne die STL zu verändern:</p>
+<table>
+  <tr><th>Parameter</th><th class="num">Standard</th><th>Wirkung</th></tr>
+  <tr><td><code>--gap-tolerance</code></td><td class="num">0.3 mm</td><td>Schließt kleine Spalte zwischen Flächenstücken automatisch.</td></tr>
+  <tr><td><code>--bridge-openings</code></td><td class="num">0 (aus)</td><td>Druckt echte Wandöffnungen bis zu dieser Breite gerade zu. Der Bericht nennt die Höhen, damit man sie danach wieder öffnen kann.</td></tr>
+  <tr><td><code>--max-overhang-angle</code></td><td class="num">0 (aus)</td><td>Macht aus Stufen nach innen eine Rampe mit diesem Winkel (typisch 45°).</td></tr>
+  <tr><td><code>--fill-missing-layers</code></td><td class="num">0 (aus)</td><td>Höhenbereiche ohne geschlossene Außenwand bis zu dieser Höhe (mm) werden aus den Nachbarschichten gemischt, statt den Druck abzubrechen.</td></tr>
+</table>
+<div class="box"><b>Empfehlungen:</b> R-Seg1_glatt: <code>--fill-missing-layers 10</code> · r-seg1a: <code>--bridge-openings 15 --max-overhang-angle 45</code></div>
+<div class="box warn">Interpolierte Schichten und zugedruckte Öffnungen stehen im Bericht. Diese Stellen vor dem Druck in Luban ansehen – dort weicht der Druck vom Modell ab.</div>
+
+<h3 id="mv-manschette">Steck-/Klebemanschette</h3>
+<table>
+  <tr><th>Parameter</th><th class="num">Standard</th><th>Wirkung</th></tr>
+  <tr><td><code>--sleeve</code></td><td class="num">none</td><td><code>top</code> = Manschette oben, <code>bottom</code> = unten (Segment wird um Manschette + Schulter angehoben).</td></tr>
+  <tr><td><code>--sleeve-height</code></td><td class="num">5.0 mm</td><td>Höhe der Manschette.</td></tr>
+  <tr><td><code>--sleeve-clearance</code></td><td class="num">0.5 mm</td><td>Spiel je Seite. Einzug = Wände × Linienbreite + Spiel (Standard 1,7 mm).</td></tr>
+  <tr><td><code>--sleeve-angle</code></td><td class="num">45°</td><td>Neigung der Schulter zwischen Segment und Manschette.</td></tr>
+</table>
+<p>Die Manschette ist so weit eingezogen, dass das Nachbarsegment darübergeschoben werden kann. Weil sie deshalb nicht auf den Segmentwänden aufliegt, druckt der Slicer eine schräge Schulter (rund 1,8 mm hoch). Außen bleibt an der Fuge eine kleine Kerbe, die beim Kleben gefüllt wird.</p>
+
+<h3 id="mv-parameter">Weitere Parameter</h3>
+<table>
+  <tr><th>Parameter</th><th class="num">Standard</th><th>Bedeutung</th></tr>
+  <tr><td><code>--walls</code></td><td class="num">3</td><td>Anzahl Wände (1 … 10)</td></tr>
+  <tr><td><code>--line-width</code> / <code>--layer-height</code></td><td class="num">0.4 / 0.2 mm</td><td>Bahnbreite / Steigung pro Umlauf</td></tr>
+  <tr><td><code>--first-layer-height</code></td><td class="num">0.2 mm</td><td>Höhe der ersten Schicht</td></tr>
+  <tr><td><code>--bottom-layers</code></td><td class="num">0</td><td>massive Bodenschichten (0 = offener Boden)</td></tr>
+  <tr><td><code>--print-speed</code> / <code>--first-layer-speed</code></td><td class="num">30 / 20 mm/s</td><td>Druckgeschwindigkeiten</td></tr>
+  <tr><td><code>--transition-length</code></td><td class="num">0.8 mm</td><td>Versatz der Innenwand-Starts</td></tr>
+  <tr><td><code>--start-angle</code></td><td class="num">0°</td><td>Richtung der Startstelle (0 = +X)</td></tr>
+  <tr><td><code>--min-area-ratio</code></td><td class="num">0.5</td><td>Abbruch, wenn die Kontur von Schicht zu Schicht unter diesen Anteil schrumpft</td></tr>
+  <tr><td><code>--max-height</code></td><td class="num">–</td><td>nur bis zu dieser Höhe drucken</td></tr>
+  <tr><td><code>--no-top-taper</code></td><td class="num">aus</td><td>Abschlussring weglassen</td></tr>
+  <tr><td><code>--nozzle-temperature</code> / <code>--bed-temperature</code></td><td class="num">205 / 55 °C</td><td>Temperaturen (PLA)</td></tr>
+  <tr><td><code>--fan-percent</code> / <code>--retract-length</code></td><td class="num">100 % / 0.8 mm</td><td>Lüfter / Retraktion</td></tr>
+  <tr><td><code>--gcode-origin X Y Z</code></td><td class="num">automatisch</td><td>fester Offset; ohne Angabe mittig auf dem Bett, Z-min = 0</td></tr>
+  <tr><td><code>--gcode-output</code></td><td class="num">output/…</td><td>Zieldatei</td></tr>
+</table>
+
+<h2 id="schicht">4. Schichtdruck</h2>
+
+<h3 id="sd-start">Schnellstart</h3>
+<p>Vorkonfigurierte Beispiele: <code>r-seg1.bat</code> (Rumpfsegment mit Manschette) und <code>run_hubspin_a250.bat</code>. Aufruf in PowerShell:</p>
+<pre><code>$env:PYTHONPATH = "$PWD\src"
+.\.venv\Scripts\python.exe -m multispiral_slicer .\examples\hubspin.stl --layered-print `
+  --walls 3 --line-width 0.4 --layer-height 0.2 --first-layer-height 0.2 `
+  --bottom-thickness 0 --infill-density 15 --top-layers 4 --top-skin-spacing 0.36 `
+  --brim-outside 6 --brim-inside 2 --brim-spacing 0.45 `
+  --bed-temperature 55 --nozzle-temperature 205 --fan-percent 100 --retract-length 0.8 `
+  --gcode-origin 195.578426 87.772652 -171.079025 `
+  --gcode-output .\output\hubspin_a250.gcode</code></pre>
+
+<h3 id="sd-manschette">Steckmanschette oben oder unten</h3>
+<table>
+  <tr><th>Parameter</th><th class="num">Standard</th><th>Wirkung</th></tr>
+  <tr><td><code>--sleeve-print</code></td><td class="num">aus</td><td>Manschette erzeugen</td></tr>
+  <tr><td><code>--sleeve-position</code></td><td class="num">top</td><td><code>top</code> = oben, <code>bottom</code> = unten (Segment wird angehoben, danach Z-min = 0)</td></tr>
+  <tr><td><code>--sleeve-shoulder-angle</code></td><td class="num">0 (aus)</td><td>Schräge Schulter zwischen Segment und Manschette, z.&nbsp;B. 45°. <b>Empfohlen</b>, sonst hat der Übergang keine Auflage.</td></tr>
+  <tr><td><code>--sleeve-height</code></td><td class="num">5.0 mm</td><td>Höhe der Manschette</td></tr>
+  <tr><td><code>--sleeve-wall-thickness</code></td><td class="num">1.2 mm</td><td>Wandstärke der Manschette</td></tr>
+  <tr><td><code>--sleeve-clearance</code></td><td class="num">0.5 mm</td><td>Spiel je Seite</td></tr>
+  <tr><td><code>--sleeve-sample-depth</code></td><td class="num">0.1 mm</td><td>Abtasttiefe der Kontur am Rand</td></tr>
+  <tr><td><code>--keep-original-z</code></td><td class="num">aus</td><td>Z-Lage der STL beibehalten (sonst Z-min = 0)</td></tr>
+</table>
+<p>Beispiel: Manschette unten mit 45°-Schulter für r-seg1a:</p>
+<pre><code>$env:PYTHONPATH = "$PWD\src"
+.\.venv\Scripts\python.exe -m multispiral_slicer .\examples\r-seg1a.stl `
+  --layered-print --sleeve-print --sleeve-position bottom --sleeve-shoulder-angle 45 `
+  --sleeve-height 5.0 --sleeve-wall-thickness 1.2 --sleeve-clearance 0.5 `
+  --walls 3 --line-width 0.4 --layer-height 0.2 --first-layer-height 0.2 `
+  --bottom-thickness 0 --infill-density 0 --top-layers 0 `
+  --brim-outside 6 --brim-inside 2 --brim-spacing 0.45 `
+  --gcode-origin 195.578441 93.533333 0 `
+  --gcode-output .\output\r-seg1a_A250.gcode</code></pre>
+<div class="box warn">Die Manschette sitzt 1,7 mm innerhalb der Außenkontur (1,2 mm Wand + 0,5 mm Spiel) und berührt die Segmentwände (3 × 0,4 mm) deshalb nicht. Ohne Schulter warnt der Bericht: oben fehlt der ersten Manschettenschicht die Auflage, unten hängt die erste Segmentschicht frei.</div>
+
+<h3 id="sd-parameter">Parameter Schichtdruck</h3>
+<table>
+  <tr><th>Parameter</th><th class="num">Standard</th><th>Bedeutung</th></tr>
+  <tr><td><code>--layered-print</code></td><td class="num">aus</td><td>Schichtdruck aktivieren (braucht <code>--gcode-output</code>)</td></tr>
+  <tr><td><code>--walls</code></td><td class="num">3</td><td>Anzahl Wandbahnen (1 … 10)</td></tr>
+  <tr><td><code>--line-width</code></td><td class="num">0.4 mm</td><td>Bahnbreite, passend zur Düse</td></tr>
+  <tr><td><code>--layer-height</code> / <code>--first-layer-height</code></td><td class="num">0.2 / 0.2 mm</td><td>Schichthöhen</td></tr>
+  <tr><td><code>--bottom-thickness</code></td><td class="num">0</td><td>massiver Boden, max. 2 × Bahnbreite</td></tr>
+  <tr><td><code>--infill-density</code></td><td class="num">15 %</td><td>Innenfüllung 0 … 100 % (15 % ≈ 2,7 mm Linienabstand)</td></tr>
+  <tr><td><code>--infill-spacing</code></td><td class="num">automatisch</td><td>fester Linienabstand, hat Vorrang vor der Dichte</td></tr>
+  <tr><td><code>--top-layers</code></td><td class="num">4</td><td>massive Deckschichten (4 × 0,2 = 0,8 mm)</td></tr>
+  <tr><td><code>--top-skin-spacing</code></td><td class="num">0,9 × Bahnbreite</td><td>Linienabstand der Deckhaut</td></tr>
+  <tr><td><code>--brim-outside</code> / <code>--brim-inside</code></td><td class="num">0 / 0</td><td>Brim-Schleifen außen / innen (0 … 50)</td></tr>
+  <tr><td><code>--brim-spacing</code></td><td class="num">Bahnbreite</td><td>Abstand der Brim-Schleifen</td></tr>
+  <tr><td><code>--bed-temperature</code> / <code>--nozzle-temperature</code></td><td class="num">55 / 205 °C</td><td>Temperaturen (PLA)</td></tr>
+  <tr><td><code>--fan-percent</code></td><td class="num">100 %</td><td>Bauteillüfter</td></tr>
+  <tr><td><code>--retract-length</code> / <code>--z-hop</code></td><td class="num">0.8 / 0 mm</td><td>Retraktion / Z-Anhebung bei Leerfahrten</td></tr>
+  <tr><td><code>--gcode-origin X Y Z</code></td><td class="num">0 0 0</td><td>Offset STL → Druckbett; muss zur realen Lage passen</td></tr>
+</table>
+
+<h2 id="bericht">5. Den Bericht lesen</h2>
+<p>Der Bericht (<code>output\…report.txt</code>) wird auch in der Konsole ausgegeben. Die wichtigsten Zeilen:</p>
+<table>
+  <tr><th>Zeile</th><th>Worauf achten</th></tr>
+  <tr><td>gedruckt bis</td><td>Sollte gleich der Modellhöhe sein. Ist es weniger, nennt „Ende des Spiralteils“ den Grund (z.&nbsp;B. keine geschlossene Kontur).</td></tr>
+  <tr><td>Größter XY-Versatz</td><td>Über 60 % der Bahnbreite erscheint eine WARNUNG: dort ist ein steiler Überhang möglich.</td></tr>
+  <tr><td>Konturreparatur</td><td>„Öffnungsquerschnitte zugedruckt“: diese Öffnungen nach dem Druck wieder öffnen.</td></tr>
+  <tr><td>Interpolierte Schichten</td><td>Dort hat das Modell keine geschlossene Wand – Form in Luban prüfen.</td></tr>
+  <tr><td>Maschinenbereich</td><td>Muss innerhalb des A250-Bauraums (230 × 250 × 235 mm) liegen.</td></tr>
+  <tr><td>Statische G-Code-Prüfung</td><td>Muss „OK“ sein.</td></tr>
+</table>
+
+<h2 id="sicherheit">6. Grenzen &amp; Sicherheit</h2>
+<ul>
+  <li>Die G-Code-Prüfung kontrolliert Befehle und Bauraumgrenzen – sie ist keine Firmware- oder Kollisionssimulation.</li>
+  <li>Den G-Code vor dem ersten Druck in Luban laden: Lage auf dem Bett und Schichtvorschau prüfen.</li>
+  <li>Ein fester <code>--gcode-origin</code> muss zur realen Druckbettposition passen.</li>
+  <li>Defekte STL-Modelle werden nicht repariert, nur beim Schneiden tolerant behandelt. Bei großen Lücken das Modell besser im CAD oder in einem Reparaturwerkzeug schließen.</li>
+  <li>Innenfüllung ist ein 0/90°-Raster; keine Stützstrukturen.</li>
+  <li>Den ersten Druck beobachten und bei Auffälligkeiten abbrechen.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
