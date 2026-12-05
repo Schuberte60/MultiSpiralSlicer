@@ -1091,7 +1091,11 @@ def main(argv=None):
     parser.add_argument("--sleeve-height", type=float, default=5.0, help="Höhe der Steckmanschette in mm (Standard 5.0).")
     parser.add_argument("--sleeve-clearance", type=float, default=0.5, help="Radiales Passungsspiel je Seite in mm (Standard 0.5).")
     parser.add_argument("--sleeve-wall-thickness", type=float, default=1.2, help="Wandstärke der Steckmanschette in mm (Standard 1.2).")
-    parser.add_argument("--sleeve-sample-depth", type=float, default=0.1, help="Konturabtastung unterhalb des oberen Randes in mm.")
+    parser.add_argument("--sleeve-sample-depth", type=float, default=0.1, help="Konturabtastung innerhalb des Randes (oben bzw. unten) in mm.")
+    parser.add_argument("--sleeve-position", choices=("top", "bottom"), default="top",
+                        help="Steckmanschette oben (Standard) oder unten drucken; unten wird das Segment um die Manschettenhöhe angehoben.")
+    parser.add_argument("--sleeve-shoulder-angle", type=float, default=0.0,
+                        help="Übergangsring (Schulter) zwischen Segmentkontur und Manschette mit diesem Winkel ab Senkrechte, z. B. 45; 0 = aus.")
     parser.add_argument("--keep-original-z", action="store_true", help="Z-Koordinaten unverändert lassen; standardmäßig wird Z-min auf 0 gesetzt.")
     parser.add_argument("--first-layer-height", type=float, default=0.2, help="Höhe der ersten Schicht in mm.")
     parser.add_argument("--z-step", type=float, default=0.2, help="Z-Schrittweite der Spiralvorschau in mm.")
@@ -1132,6 +1136,8 @@ def main(argv=None):
                 sleeve_clearance=args.sleeve_clearance,
                 sleeve_wall_thickness=args.sleeve_wall_thickness,
                 sleeve_sample_depth=args.sleeve_sample_depth,
+                sleeve_position=args.sleeve_position,
+                sleeve_shoulder_angle=args.sleeve_shoulder_angle,
                 drop_to_bed=not args.keep_original_z)
             # A watertight mesh is preferred, but sliced printing is allowed for
             # non-watertight meshes only when every generated layer has closed
@@ -1158,7 +1164,8 @@ def main(argv=None):
                 fan_percent=args.fan_percent, retract_length=args.retract_length, z_hop=args.z_hop)
             coverage = (float(min(z_levels)), float(max(z_levels)))
             report = [f"MultiSpiralSlicer {__VERSION__} – A250 Schichtdruck",
-                f"Steckmanschette: {'ein' if segment_info['sleeve_print'] else 'aus'}; Höhe: {segment_info['sleeve_height_mm']:.3f} mm; Wand: {segment_info['sleeve_wall_thickness_mm']:.3f} mm; radiales Spiel: {segment_info['sleeve_clearance_mm_per_side']:.3f} mm",
+                f"Steckmanschette: {'ein (' + ('oben' if segment_info['sleeve_position'] == 'top' else 'unten') + ')' if segment_info['sleeve_print'] else 'aus'}; Höhe: {segment_info['sleeve_height_mm']:.3f} mm; Wand: {segment_info['sleeve_wall_thickness_mm']:.3f} mm; radiales Spiel: {segment_info['sleeve_clearance_mm_per_side']:.3f} mm"
+                + (f"; Schulter: {segment_info['sleeve_shoulder_height_mm']:.2f} mm bei {segment_info['sleeve_shoulder_angle_deg']:.0f}°" if segment_info['sleeve_shoulder_height_mm'] > 0 else ""),
                 f"Z-min auf Druckbett: {'ja' if not args.keep_original_z else 'nein'}; Z-Verschiebung: {segment_info['z_shift_mm']:.3f} mm; Ausgabe-Z: {segment_info['output_bounds'][0][2]:.3f}..{segment_info['output_bounds'][1][2]:.3f} mm",
                 f"Mesh wasserdicht: {'ja' if mesh.is_watertight else 'nein; alle verwendeten Schichtschnitte geschlossen geprüft'}; Modellhöhe: {mesh.extents[2]:.3f} mm",
                 f"Schichten: {len(z_levels)}; Z-Bereich: {coverage[0]:.3f}..{coverage[1]:.3f} mm",
@@ -1171,6 +1178,14 @@ def main(argv=None):
                 f"Maschinenbereich XYZ: {result['bounds']['minimum_xyz']} .. {result['bounds']['maximum_xyz']}",
                 f"Heizbett: {args.bed_temperature} C; Düse: {args.nozzle_temperature} C; Lüfter: {args.fan_percent}%",
                 "Hinweis: Wände, optionale Bodenfüllung, Innenfüllung und Deckhaut. Vor Druck Firmware, Nullpunkt und mechanische Freigängigkeit prüfen."]
+            if segment_info['sleeve_print'] and segment_info['sleeve_shoulder_height_mm'] == 0.0:
+                inset = segment_info['sleeve_outer_inset_mm']
+                if inset >= args.walls * args.line_width:
+                    report.insert(2, f"WARNUNG: Manschette liegt {inset:.2f} mm innerhalb der Außenkontur und überlappt die "
+                                  f"Segmentwände ({args.walls} x {args.line_width} mm) nicht - "
+                                  + ("die erste Manschettenschicht hat keine Auflage auf dem Segmentrand." if segment_info['sleeve_position'] == 'top'
+                                     else "die erste Segmentschicht hängt frei über der Manschette.")
+                                  + " Empfehlung: --sleeve-shoulder-angle 45")
             report_path = Path(args.gcode_output).with_suffix('.report.txt')
             report_path.write_text('\n'.join(report) + '\n', encoding='utf-8')
             print('\n'.join(report)); print(f"Prüfbericht: {report_path}")
