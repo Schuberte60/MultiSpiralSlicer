@@ -127,5 +127,30 @@ class ContourRepairTests(unittest.TestCase):
             self.assertGreater(b, a * 0.9)
 
 
+class FillMissingLayerTests(unittest.TestCase):
+    def test_gap_band_is_interpolated(self):
+        tube = trimesh.creation.cylinder(radius=10.0, height=20.0, sections=120)
+        tube.apply_translation([0, 0, 10.0])
+        tube = tube.subdivide_to_size(max_edge=0.5)
+        c = tube.triangles_center
+        ang = np.degrees(np.arctan2(c[:, 1], c[:, 0]))
+        side = np.abs(tube.face_normals[:, 2]) < 0.5
+        window = side & (ang > 0) & (ang < 40) & (c[:, 2] > 8) & (c[:, 2] < 12)
+        holed = trimesh.Trimesh(tube.vertices, tube.faces[~window], process=True)
+        s = MultiVaseSettings(walls=2, segment_length=0.8)
+        slices, info = build_slices(holed, s)
+        self.assertLess(slices[-1].z, 9.0)
+        s2 = MultiVaseSettings(walls=2, segment_length=0.8, fill_missing_mm=6.0)
+        slices2, info2 = build_slices(holed, s2)
+        self.assertGreater(slices2[-1].z, 19.0)
+        self.assertGreater(info2["interpolated_layers"], 10)
+        plan = plan_multivase(slices2, s2, info2)
+        self.assertEqual(check_monotonic_z(plan, plan.info["flat_layers"]), 0.0)
+        s3 = MultiVaseSettings(walls=2, segment_length=0.8, fill_missing_mm=2.0)
+        slices3, info3 = build_slices(holed, s3)
+        self.assertLess(slices3[-1].z, 9.0)
+        self.assertIn("nicht interpoliert", info3["stop_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

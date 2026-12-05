@@ -67,6 +67,7 @@ class MultiVaseSettings:
     max_height: float | None = None
     gap_tolerance: float = 0.3
     max_overhang_angle: float = 0.0
+    fill_missing_mm: float = 0.0
     bridge_openings: float = 0.0
     top_taper: bool = True
     print_speed: float = 1800.0          # mm/min
@@ -188,68 +189,104 @@ def build_slices(mesh: trimesh.Trimesh, s: MultiVaseSettings) -> tuple[list[Slic
     previous_main = None
     info["ramp_layers"] = 0
     info["ramp_z"] = []
+    pending: list[float] = []      # Schichten ohne gültige Kontur (Kandidaten zum Interpolieren)
+    pending_reason = None
+    info["interpolated_layers"] = 0
+    info["interpolated_ranges"] = []
     for i, z in enumerate(levels):
         thickness = s.first_layer_height if i == 0 else s.layer_height
         tol = max(s.gap_tolerance, s.bridge_openings)
         main, islands = _main_polygon(mesh, z - thickness / 2.0, tol, repair)
+        failure = None
         if main is None:
-            info["stop_reason"] = f"keine geschlossene Kontur bei Z={z - z_min:.2f} mm"
-            break
-        if s.max_overhang_angle > 0 and previous_main is not None:
-            # Einwärts-Stufen auf max. Überhangwinkel begrenzen (automatische Rampe)
-            step = s.layer_height * math.tan(math.radians(s.max_overhang_angle))
-            limit = previous_main.buffer(-step, join_style="round", quad_segs=8)
-            merged = _polygon_parts(main.union(limit))
-            if merged:
-                merged.sort(key=lambda p: p.area, reverse=True)
-                ramped = Polygon(merged[0].exterior)
-                if ramped.area > main.area * 1.001:
-                    info["ramp_layers"] += 1
-                    info["ramp_z"].append(z - z_min)
-                main = ramped
-        if previous_area is not None and main.area < s.min_area_ratio * previous_area:
-            info["stop_reason"] = (f"Hauptkontur zerfällt bei Z={z - z_min:.2f} mm "
-                                   f"(Fläche {main.area:.1f} statt {previous_area:.1f} mm²)")
-            break
+            failure = f"keine geschlossene Kontur bei Z={z - z_min:.2f} mm"
+        else:
+            if s.max_overhang_angle > 0 and previous_main is not None:
+                # Einwärts-Stufen auf max. Überhangwinkel begrenzen (automatische Rampe)
+                step = s.layer_height * math.tan(math.radians(s.max_overhang_angle))
+                limit = previous_main.buffer(-step, join_style="round", quad_segs=8)
+                merged = _polygon_parts(main.union(limit))
+                if merged:
+                    merged.sort(key=lambda p: p.area, reverse=True)
+                    ramped = Polygon(merged[0].exterior)
+                    if ramped.area > main.area * 1.001:
+                        info["ramp_layers"] += 1
+                        info["ramp_z"].append(z - z_min)
+                    main = ramped
+            if previous_area is not None and main.area < s.min_area_ratio * previous_area:
+                failure = (f"Hauptkontur zerfällt bei Z={z - z_min:.2f} mm "
+                           f"(Fläche {main.area:.1f} statt {previous_area:.1f} mm²)")
         insets = []
-        ok = True
-        for wall in range(s.walls):
-            ring_poly, lost = _inset(main, s.line_width * (wall + 0.5))
-            if ring_poly is None or ring_poly.exterior.length < 4 * s.line_width:
-                info["stop_reason"] = (f"{s.walls} Wände passen nicht mehr in die Kontur "
-                                       f"bei Z={z - z_min:.2f} mm")
-                ok = False
-                break
-            info["split_insets"] += lost
-            insets.append(ring_poly)
-        if not ok:
+        if failure is None:
+            for wall in range(s.walls):
+                ring_poly, lost = _inset(main, s.line_width * (wall + 0.5))
+                if ring_poly is None or ring_poly.exterior.length < 4 * s.line_width:
+                    failure = (f"{s.walls} Wände passen nicht mehr in die Kontur "
+                               f"bei Z={z - z_min:.2f} mm")
+                    break
+                info["split_insets"] += lost
+                insets.append(ring_poly)
+        if failure is not None:
+            if s.fill_missing_mm > 0 and raw:
+                if not pending:
+                    pending_reason = failure
+                pending.append(z)
+                if pending[-1] - pending[0] + s.layer_height > s.fill_missing_mm + 1e-9:
+                    info["stop_reason"] = (pending_reason + f" (Lücke höher als {s.fill_missing_mm:.1f} mm, "
+                                           "nicht interpoliert)")
+                    pending = []
+                    break
+                continue
+            info["stop_reason"] = failure
             break
+        if pending:
+            raw.extend(("interp", zp, None, None) for zp in pending)
+            info["interpolated_layers"] += len(pending)
+            info["interpolated_ranges"].append((pending[0] - z_min, pending[-1] - z_min))
+            pending = []
         core, _ = _inset(main, s.line_width * s.walls)
         info["ignored_islands_max"] = max(info["ignored_islands_max"], islands)
-        raw.append((z, insets, core, main.area))
+        raw.append(("real", z, insets, core, main.area))
         previous_area = main.area
         previous_main = main
+    if pending:
+        info["stop_reason"] = pending_reason + " (oberhalb keine gültige Kontur mehr)"
 
-    if len(raw) < 2:
+    if sum(1 for r in raw if r[0] == "real") < 2:
         raise ValueError("Zu wenige druckbare Schichten für den Vasenmodus: " + info["stop_reason"])
 
-    perimeter = max(r[1][0].exterior.length for r in raw)
+    real = [r for r in raw if r[0] == "real"]
+    perimeter = max(r[2][0].exterior.length for r in real)
     count = int(np.clip(math.ceil(perimeter / s.segment_length), 64, 6000))
     info["samples_per_lap"] = count
 
     slices: list[SliceRings] = []
-    for idx, (z, insets, core, area) in enumerate(raw):
+    waiting: list[float] = []
+    for entry in raw:
+        if entry[0] == "interp":
+            waiting.append(entry[1])
+            continue
+        _, z, insets, core, area = entry
         rings = [_resample_ring(p, count) for p in insets]
-        if idx == 0:
+        if not slices:
             rings[0] = np.roll(rings[0], -_start_index(rings[0], s.start_angle_deg), axis=0)
         else:
             prev0 = slices[-1].walls[0]
             rings[0] = _cyclic_align(prev0, rings[0])
-            step = float(np.max(np.linalg.norm(rings[0] - prev0, axis=1)))
+            step = float(np.max(np.linalg.norm(rings[0] - prev0, axis=1))) / (len(waiting) + 1)
             if step > info["max_xy_step_mm"]:
                 info["max_xy_step_mm"], info["max_xy_step_z"] = step, z - z_min
         for w in range(1, len(rings)):
             rings[w] = _cyclic_align(rings[0], rings[w])
+        if waiting:
+            prev = slices[-1]
+            for zp in waiting:
+                t = (zp - prev.z) / (z - prev.z)
+                blended = [(1.0 - t) * a + t * _cyclic_align(a, b) for a, b in zip(prev.walls, rings)]
+                blended[0] = (1.0 - t) * prev.walls[0] + t * rings[0]
+                slices.append(SliceRings(z=zp, walls=blended, core=None,
+                                         area=(1.0 - t) * prev.area + t * area))
+            waiting = []
         slices.append(SliceRings(z=z, walls=rings, core=core, area=area))
     info["bridges"] = repair.get("bridges", 0)
     info["max_bridge_mm"] = repair.get("max_bridge_mm", 0.0)
@@ -600,6 +637,8 @@ def build_parser():
                    help="Öffnungen in der Wand (z. B. Lufteinlass) bis zu dieser Breite gerade überbrücken, mm. 0 = aus.")
     p.add_argument("--max-overhang-angle", type=float, default=0.0,
                    help="Einwärts-Stufen der Außenkontur auf diesen Winkel (Grad ab Senkrechte) begrenzen; 0 = aus, typisch 45.")
+    p.add_argument("--fill-missing-layers", type=float, default=0.0,
+                   help="Höhenbänder ohne geschlossene Kontur bis zu dieser Höhe (mm) aus den Nachbarschichten interpolieren; 0 = aus.")
     p.add_argument("--no-top-taper", action="store_true", help="Keinen auslaufenden Abschlussring drucken.")
     p.add_argument("--print-speed", type=float, default=30.0, help="Druckgeschwindigkeit mm/s.")
     p.add_argument("--first-layer-speed", type=float, default=20.0, help="Erste Schicht mm/s.")
@@ -624,7 +663,8 @@ def run(args) -> dict:
         flow=args.flow_multiplier, segment_length=args.segment_length,
         transition_length=args.transition_length, start_angle_deg=args.start_angle,
         min_area_ratio=args.min_area_ratio, max_height=args.max_height,
-        gap_tolerance=args.gap_tolerance, max_overhang_angle=args.max_overhang_angle, bridge_openings=args.bridge_openings,
+        gap_tolerance=args.gap_tolerance, max_overhang_angle=args.max_overhang_angle,
+        fill_missing_mm=args.fill_missing_layers, bridge_openings=args.bridge_openings,
         top_taper=not args.no_top_taper, print_speed=args.print_speed * 60,
         first_layer_speed=args.first_layer_speed * 60, travel_speed=args.travel_speed * 60,
         retract_length=args.retract_length, nozzle_temperature=args.nozzle_temperature,
@@ -662,6 +702,10 @@ def run(args) -> dict:
         f"Konturreparatur: {i['bridges']} Brücken, größte {i['max_bridge_mm']:.2f} mm"
         + (f"; WICHTIG: {i['openings_closed']} Öffnungsquerschnitte > 0,5 mm zugedruckt bei Z="
            f"{i['openings_z'][0]:.1f}..{i['openings_z'][1]:.1f} mm (nachträglich öffnen)" if i['openings_closed'] else ""),
+        (f"Interpolierte Schichten: {i['interpolated_layers']} in "
+         + ", ".join(f"Z={a:.1f}..{b:.1f} mm" for a, b in i['interpolated_ranges'])
+         + " (dort hat das Modell keine geschlossene Außenwand - Form prüfen)"
+         if i.get('interpolated_layers') else "Interpolierte Schichten: keine"),
         (f"Überhang-Rampe: {i['ramp_layers']} Schichten ergänzt (Z={min(i['ramp_z']):.1f}..{max(i['ramp_z']):.1f} mm)"
          if i.get('ramp_layers') else "Überhang-Rampe: keine Schicht verändert"),
         f"Z-Monotonie im Spiralteil: OK (maximaler Rückgang {drop:.4f} mm)",

@@ -35,7 +35,7 @@ for %%F in ("%MODEL_FILE%") do set "MODEL_NAME=%%~nF"
 set "ORIGIN_ARG="
 if not "%GCODE_ORIGIN%"=="" set "ORIGIN_ARG=--gcode-origin %GCODE_ORIGIN%"
 
-.venv\Scripts\python.exe -m multispiral_slicer "%MODEL_FILE%" --multi-vase --walls %WALLS% --line-width %LINE_WIDTH% --layer-height %LAYER_HEIGHT% --first-layer-height %FIRST_LAYER_HEIGHT% --bottom-layers %BOTTOM_LAYERS% --print-speed %PRINT_SPEED% --first-layer-speed %FIRST_LAYER_SPEED% --nozzle-temperature %NOZZLE_TEMPERATURE% --bed-temperature %BED_TEMPERATURE% --fan-percent %FAN_PERCENT% --retract-length %RETRACT_LENGTH% --gap-tolerance %GAP_TOLERANCE% --bridge-openings %BRIDGE_OPENINGS% --max-overhang-angle %MAX_OVERHANG_ANGLE% --gcode-output "output\%MODEL_NAME%_multivase.gcode" %ORIGIN_ARG%
+.venv\Scripts\python.exe -m multispiral_slicer "%MODEL_FILE%" --multi-vase --walls %WALLS% --line-width %LINE_WIDTH% --layer-height %LAYER_HEIGHT% --first-layer-height %FIRST_LAYER_HEIGHT% --bottom-layers %BOTTOM_LAYERS% --print-speed %PRINT_SPEED% --first-layer-speed %FIRST_LAYER_SPEED% --nozzle-temperature %NOZZLE_TEMPERATURE% --bed-temperature %BED_TEMPERATURE% --fan-percent %FAN_PERCENT% --retract-length %RETRACT_LENGTH% --gap-tolerance %GAP_TOLERANCE% --bridge-openings %BRIDGE_OPENINGS% --max-overhang-angle %MAX_OVERHANG_ANGLE% --fill-missing-layers %FILL_MISSING_LAYERS% --gcode-output "output\%MODEL_NAME%_multivase.gcode" %ORIGIN_ARG%
 if errorlevel 1 (
   echo FEHLER bei der G-Code-Erzeugung.
   pause

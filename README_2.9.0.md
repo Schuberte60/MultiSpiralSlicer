@@ -29,6 +29,10 @@ Die Extrusion je Segment wird aus der tatsächlichen lokalen Schichtdicke berech
 | `--bridge-openings` | 0 (aus) | Druckt echte Wandöffnungen bis zu dieser Breite gerade zu. Der Bericht nennt die Z-Bereiche, damit du sie danach öffnen kannst. |
 | `--max-overhang-angle` | 0 (aus) | Begrenzt Einwärts-Stufen der Außenkontur auf diesen Winkel. Typisch ist 45°. Am Lufteinlass von r-seg1a entsteht so eine Rampe statt einer 11-mm-Stufe. |
 
+| `--fill-missing-layers` | 0 (aus) | Höhenbänder ohne geschlossene Außenwand bis zu dieser Höhe (mm) werden aus der letzten und nächsten guten Kontur gemischt, statt den Druck abzubrechen. |
+
+Empfehlung für R-Seg1_glatt: `--fill-missing-layers 10`.
+
 Empfehlung für r-seg1a: `--bridge-openings 15 --max-overhang-angle 45`. Das STL selbst wird nicht verändert.
 
 ## Aufruf
