@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>MultiSpiralSlicer – G-Code-Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#16181d; --panel:#20232a; --text:#e6e6e6; --muted:#9aa0aa; --accent:#4c9be8; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font: 14px/1.4 system-ui, "Segoe UI", sans-serif; overflow:hidden; }
+  #app { display:flex; height:100%; }
+  #side { width:300px; flex:none; background:var(--panel); padding:14px; overflow:auto; }
+  #view { flex:1; position:relative; }
+  canvas { width:100%; height:100%; display:block; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  h1 { font-size:16px; margin:0 0 10px; }
+  .box { border:1px solid #333842; border-radius:6px; padding:10px; margin-bottom:12px; }
+  .box h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
+  label { display:block; margin:6px 0; }
+  input[type=range] { width:100%; }
+  button, .filebtn { background:var(--accent); color:#fff; border:0; border-radius:5px;
+    padding:8px 12px; font-size:14px; cursor:pointer; display:inline-block; }
+  button.secondary { background:#3a3f4a; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; }
+  .legend div { display:flex; align-items:center; gap:8px; margin:3px 0; }
+  .sw { width:14px; height:14px; border-radius:3px; flex:none; }
+  #stats div { display:flex; justify-content:space-between; gap:10px; }
+  #stats span:first-child { color:var(--muted); }
+  #drop { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    text-align:center; color:var(--muted); font-size:18px; pointer-events:none; }
+  #drop.hidden { display:none; }
+  #busy { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:#000a;
+    padding:6px 12px; border-radius:6px; display:none; }
+  #help { position:absolute; bottom:10px; right:12px; color:var(--muted); font-size:12px; text-align:right; }
+  select { width:100%; background:#2b2f38; color:var(--text); border:1px solid #3a3f4a; border-radius:4px; padding:4px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>G-Code-Viewer</h1>
+    <div class="box">
+      <h2>Datei</h2>
+      <label class="filebtn">G-Code öffnen …
+        <input id="file" type="file" accept=".gcode,.gco,.nc,.txt" hidden>
+      </label>
+      <div id="fname" style="margin-top:8px;color:var(--muted);word-break:break-all">oder Datei ins Fenster ziehen</div>
+    </div>
+    <div class="box">
+      <h2>Schichten</h2>
+      <label>Bis Schicht <b id="layerVal">–</b> (Z <span id="zVal">–</span> mm)
+        <input id="layer" type="range" min="0" max="0" value="0"></label>
+      <label>Fortschritt in der Schicht
+        <input id="progress" type="range" min="0" max="1000" value="1000"></label>
+      <label><input id="only" type="checkbox"> nur diese Schicht zeigen</label>
+      <div class="row">
+        <button class="secondary" id="prev">◀ Schicht</button>
+        <button class="secondary" id="next">Schicht ▶</button>
+        <button class="secondary" id="play">▶ Abspielen</button>
+      </div>
+    </div>
+    <div class="box">
+      <h2>Darstellung</h2>
+      <label>Farbe nach
+        <select id="colorMode">
+          <option value="type">Bahntyp</option>
+          <option value="height">Höhe</option>
+          <option value="speed">Geschwindigkeit</option>
+        </select></label>
+      <label><input id="travel" type="checkbox"> Leerfahrten zeigen</label>
+      <div class="row">
+        <button class="secondary" data-view="iso">3D</button>
+        <button class="secondary" data-view="top">Oben</button>
+        <button class="secondary" data-view="front">Vorne</button>
+        <button class="secondary" data-view="side">Seite</button>
+      </div>
+      <div class="legend" id="legend" style="margin-top:10px"></div>
+    </div>
+    <div class="box">
+      <h2>Info</h2>
+      <div id="stats"><div><span>keine Datei geladen</span></div></div>
+    </div>
+  </div>
+  <div id="view">
+    <canvas id="gl"></canvas>
+    <div id="drop">G-Code-Datei hierher ziehen<br>oder links „G-Code öffnen …“ wählen</div>
+    <div id="busy">lese Datei …</div>
+    <div id="help">Ziehen: drehen · Rechts/Shift+Ziehen: verschieben · Mausrad: zoomen · Doppelklick: zurücksetzen</div>
+  </div>
+</div>
+<script>
+"use strict";
+// ---------------------------------------------------------------- Parser
+const TYPE_COLORS = {
+  wand1:     [0.30, 0.61, 0.91], // Außenhelix
+  wand:      [0.98, 0.60, 0.20], // Innenwände
+  uebergang: [0.35, 0.80, 0.45],
+  boden:     [0.70, 0.50, 0.90],
+  abschluss: [0.90, 0.30, 0.30],
+  druck:     [0.80, 0.80, 0.80], // alles andere, das extrudiert
+};
+const TYPE_LABELS = { wand1:"Außenwand (Helix)", wand:"Innenwände", uebergang:"Übergänge",
+  boden:"Boden", abschluss:"Abschlussring", druck:"Druck (sonstige)" };
+const TRAVEL_COLOR = [0.45, 0.45, 0.50];
+
+function parseGcode(text) {
+  let x = 0, y = 0, z = 0, e = 0, f = 1800;
+  let absXYZ = true, absE = true, kind = "druck";
+  const ext = [], extKind = [], extFeed = [], trav = [];
+  const layerStarts = [], layerZ = [];
+  let layerByComment = false, lastLayerZ = -Infinity;
+  let filament = 0, timeS = 0, lines = 0;
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const kindsSeen = new Set();
+  let pos = 0;
+  const n = text.length;
+  while (pos < n) {
+    let end = text.indexOf("\n", pos);
+    if (end < 0) end = n;
+    const raw = text.substring(pos, end);
+    pos = end + 1;
+    lines++;
+    const sc = raw.indexOf(";");
+    const code = (sc >= 0 ? raw.substring(0, sc) : raw).trim();
+    if (sc >= 0) {
+      const c = raw.substring(sc + 1).trim();
+      if (c.startsWith("LAYER:")) {
+        layerByComment = true;
+        layerStarts.push(ext.length / 6); layerZ.push(z);
+      } else if (!code) {
+        const t = c.toLowerCase();
+        if (t.startsWith("type:")) kind = mapCuraType(t.substring(5));
+      }
+      if (code && TYPE_COLORS[c]) kind = c;   // "G1 F1800 ; wand1"
+    }
+    if (!code) continue;
+    const cmd = code.split(/\s+/)[0].toUpperCase();
+    if (cmd === "G90") { absXYZ = true; continue; }
+    if (cmd === "G91") { absXYZ = false; continue; }
+    if (cmd === "M82") { absE = true; continue; }
+    if (cmd === "M83") { absE = false; continue; }
+    if (cmd === "G28") { x = 0; y = 0; z = 0; continue; }
+    if (cmd === "G92") {
+      const v = words(code);
+      if ("E" in v) e = v.E; if ("X" in v) x = v.X; if ("Y" in v) y = v.Y; if ("Z" in v) z = v.Z;
+      continue;
+    }
+    if (cmd !== "G0" && cmd !== "G1") continue;
+    const v = words(code);
+    if ("F" in v) f = v.F;
+    const nx = "X" in v ? (absXYZ ? v.X : x + v.X) : x;
+    const ny = "Y" in v ? (absXYZ ? v.Y : y + v.Y) : y;
+    const nz = "Z" in v ? (absXYZ ? v.Z : z + v.Z) : z;
+    let de = 0;
+    if ("E" in v) { const ne = absE ? v.E : e + v.E; de = ne - e; e = ne; }
+    const dist = Math.hypot(nx - x, ny - y, nz - z);
+    if (dist > 1e-9) {
+      timeS += dist / Math.max(f / 60, 1e-6);
+      if (de > 1e-9) {
+        if (!layerByComment && nz > lastLayerZ + 0.05) {
+          layerStarts.push(ext.length / 6); layerZ.push(nz); lastLayerZ = nz;
+        }
+        ext.push(x, y, z, nx, ny, nz); extKind.push(kind); extFeed.push(f);
+        kindsSeen.add(kind);
+        filament += de;
+        min[0] = Math.min(min[0], x, nx); min[1] = Math.min(min[1], y, ny); min[2] = Math.min(min[2], z, nz);
+        max[0] = Math.max(max[0], x, nx); max[1] = Math.max(max[1], y, ny); max[2] = Math.max(max[2], z, nz);
+      } else {
+        trav.push(x, y, z, nx, ny, nz, ext.length / 6);
+      }
+    }
+    x = nx; y = ny; z = nz;
+  }
+  if (!layerStarts.length || layerStarts[0] !== 0) { layerStarts.unshift(0); layerZ.unshift(min[2]); }
+  // leere Schichten (Kommentar ohne Extrusion) entfernen
+  const ls = [], lz = [];
+  for (let i = 0; i < layerStarts.length; i++) {
+    const nextStart = i + 1 < layerStarts.length ? layerStarts[i + 1] : ext.length / 6;
+    if (nextStart > layerStarts[i]) { ls.push(layerStarts[i]); lz.push(layerZ[i]); }
+  }
+  return { ext: new Float32Array(ext), extKind, extFeed, trav, layerStarts: ls, layerZ: lz,
+           filament, timeS, lines, min, max, kindsSeen };
+}
+function mapCuraType(t) {
+  t = t.trim().toUpperCase();
+  if (t.includes("OUTER")) return "wand1";
+  if (t.includes("INNER") || t.includes("WALL")) return "wand";
+  if (t.includes("SKIN") || t.includes("BOTTOM") || t.includes("FILL")) return "boden";
+  return "druck";
+}
+function words(code) {
+  const out = {};
+  const re = /([XYZEF])\s*(-?\d*\.?\d+(?:[eE][-+]?\d+)?)/gi;
+  let m;
+  while ((m = re.exec(code))) out[m[1].toUpperCase()] = parseFloat(m[2]);
+  return out;
+}
+
+// ---------------------------------------------------------------- WebGL
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
+const VS = `attribute vec3 p; attribute vec3 c; uniform mat4 m; varying vec3 vc;
+  void main(){ gl_Position = m * vec4(p,1.0); vc = c; }`;
+const FS = `precision mediump float; varying vec3 vc; uniform float a;
+  void main(){ gl_FragColor = vec4(vc, a); }`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const locP = gl.getAttribLocation(prog, "p"), locC = gl.getAttribLocation(prog, "c");
+const locM = gl.getUniformLocation(prog, "m"), locA = gl.getUniformLocation(prog, "a");
+gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+const bufs = { extP: gl.createBuffer(), extC: gl.createBuffer(), travP: gl.createBuffer(),
+               travC: gl.createBuffer(), bedP: gl.createBuffer(), bedC: gl.createBuffer() };
+let model = null, travCount = 0, travIdx = null, bedCount = 0;
+const cam = { yaw: -0.6, pitch: 0.6, dist: 1, panX: 0, panY: 0, center: [115, 125, 0], radius: 150 };
+
+function uploadColors() {
+  if (!model) return;
+  const mode = document.getElementById("colorMode").value;
+  const nSeg = model.extKind.length;
+  const col = new Float32Array(nSeg * 6);
+  const z0 = model.min[2], z1 = Math.max(model.max[2], z0 + 1e-6);
+  let fmin = Infinity, fmax = -Infinity;
+  for (const f of model.extFeed) { fmin = Math.min(fmin, f); fmax = Math.max(fmax, f); }
+  for (let i = 0; i < nSeg; i++) {
+    let c;
+    if (mode === "type") c = TYPE_COLORS[model.extKind[i]] || TYPE_COLORS.druck;
+    else if (mode === "height") c = ramp((model.ext[i * 6 + 5] - z0) / (z1 - z0));
+    else c = ramp(fmax > fmin ? (model.extFeed[i] - fmin) / (fmax - fmin) : 0.5);
+    col.set(c, i * 6); col.set(c, i * 6 + 3);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.extC); gl.bufferData(gl.ARRAY_BUFFER, col, gl.STATIC_DRAW);
+  updateLegend(mode, fmin, fmax);
+}
+function ramp(t) { // blau -> cyan -> grün -> gelb -> rot
+  t = Math.min(1, Math.max(0, t));
+  const stops = [[0.2,0.3,0.9],[0.1,0.8,0.9],[0.3,0.85,0.3],[0.95,0.85,0.2],[0.9,0.25,0.2]];
+  const s = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(s)), f = s - i;
+  return stops[i].map((v, k) => v + (stops[i + 1][k] - v) * f);
+}
+function updateLegend(mode, fmin, fmax) {
+  const el = document.getElementById("legend");
+  const hex = c => "rgb(" + c.map(v => Math.round(v * 255)).join(",") + ")";
+  if (mode === "type") {
+    el.innerHTML = [...model.kindsSeen].map(k =>
+      `<div><span class="sw" style="background:${hex(TYPE_COLORS[k] || TYPE_COLORS.druck)}"></span>${TYPE_LABELS[k] || k}</div>`).join("")
+      + `<div><span class="sw" style="background:${hex(TRAVEL_COLOR)}"></span>Leerfahrt</div>`;
+  } else {
+    const lo = mode === "height" ? model.min[2].toFixed(1) + " mm" : (fmin / 60).toFixed(0) + " mm/s";
+    const hi = mode === "height" ? model.max[2].toFixed(1) + " mm" : (fmax / 60).toFixed(0) + " mm/s";
+    el.innerHTML = `<div style="height:12px;border-radius:3px;background:linear-gradient(90deg,${[0,.25,.5,.75,1].map(t=>hex(ramp(t))).join(",")})"></div>
+      <div style="display:flex;justify-content:space-between;color:var(--muted)"><span>${lo}</span><span>${hi}</span></div>`;
+  }
+}
+function uploadModel() {
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.extP); gl.bufferData(gl.ARRAY_BUFFER, model.ext, gl.STATIC_DRAW);
+  const t = model.trav; travCount = t.length / 7;
+  const tp = new Float32Array(travCount * 6), tc = new Float32Array(travCount * 6);
+  travIdx = new Float64Array(travCount);
+  for (let i = 0; i < travCount; i++) {
+    for (let k = 0; k < 6; k++) tp[i * 6 + k] = t[i * 7 + k];
+    travIdx[i] = t[i * 7 + 6];
+    tc.set(TRAVEL_COLOR, i * 6); tc.set(TRAVEL_COLOR, i * 6 + 3);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.travP); gl.bufferData(gl.ARRAY_BUFFER, tp, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.travC); gl.bufferData(gl.ARRAY_BUFFER, tc, gl.STATIC_DRAW);
+  uploadColors();
+}
+function uploadBed() { // Snapmaker A250: 230 x 250 mm, Raster 10 mm
+  const p = [], W = 230, D = 250;
+  for (let xx = 0; xx <= W; xx += 10) p.push(xx, 0, 0, xx, D, 0);
+  for (let yy = 0; yy <= D; yy += 10) p.push(0, yy, 0, W, yy, 0);
+  bedCount = p.length / 3;
+  const c = new Float32Array(bedCount * 3).fill(0.28);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.bedP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(p), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs.bedC); gl.bufferData(gl.ARRAY_BUFFER, c, gl.STATIC_DRAW);
+}
+
+function matMul(a, b) { const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; }
+  return o; }
+function viewMatrix() {
+  const w = canvas.width, h = canvas.height, asp = w / h;
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  // Rotation: erst um Z (yaw), dann Kippen um X (pitch); Z zeigt nach oben
+  const rz = new Float32Array([cy, sy, 0, 0, -sy, cy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const rx = new Float32Array([1, 0, 0, 0, 0, sp, -cp, 0, 0, cp, sp, 0, 0, 0, 0, 1]);
+  const [cx, cyy, cz] = cam.center;
+  const tr = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, -cx,-cyy,-cz,1]);
+  const s = 1 / (cam.radius * cam.dist);
+  const sc = new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, -s * 0.5, 0, cam.panX, cam.panY, 0, 1]);
+  if (asp >= 1) { sc[0] = s / asp; sc[5] = s; } else { sc[0] = s; sc[5] = s * asp; }
+  return matMul(sc, matMul(rx, matMul(rz, tr)));
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.086, 0.094, 0.114, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(locM, false, viewMatrix());
+  const bind = (pb, cb) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.enableVertexAttribArray(locP); gl.vertexAttribPointer(locP, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cb); gl.enableVertexAttribArray(locC); gl.vertexAttribPointer(locC, 3, gl.FLOAT, false, 0, 0);
+  };
+  gl.uniform1f(locA, 1.0);
+  bind(bufs.bedP, bufs.bedC); gl.drawArrays(gl.LINES, 0, bedCount);
+  if (!model) return;
+  const L = +document.getElementById("layer").value;
+  const prog = +document.getElementById("progress").value / 1000;
+  const starts = model.layerStarts, nSeg = model.extKind.length;
+  const ls = starts[L], le = L + 1 < starts.length ? starts[L + 1] : nSeg;
+  const endSeg = Math.round(ls + (le - ls) * prog);
+  const only = document.getElementById("only").checked;
+  const first = only ? ls : 0;
+  bind(bufs.extP, bufs.extC);
+  gl.drawArrays(gl.LINES, first * 2, Math.max(0, endSeg - first) * 2);
+  if (document.getElementById("travel").checked && travCount) {
+    let a = 0, b = 0;
+    while (a < travCount && travIdx[a] < first) a++;
+    b = a; while (b < travCount && travIdx[b] <= endSeg) b++;
+    gl.uniform1f(locA, 0.6);
+    bind(bufs.travP, bufs.travC); gl.drawArrays(gl.LINES, a * 2, (b - a) * 2);
+  }
+}
+let pending = false;
+function redraw() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } }
+
+// ---------------------------------------------------------------- UI
+function fmtTime(s) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; }
+function setStats() {
+  const m = model, el = document.getElementById("stats");
+  const rows = [
+    ["Zeilen", m.lines.toLocaleString("de-DE")],
+    ["Schichten", m.layerStarts.length.toLocaleString("de-DE")],
+    ["Druckbewegungen", m.extKind.length.toLocaleString("de-DE")],
+    ["Leerfahrten", travCount.toLocaleString("de-DE")],
+    ["Filament", (m.filament / 1000).toFixed(2) + " m"],
+    ["Druckzeit (grob)", fmtTime(m.timeS)],
+    ["X", m.min[0].toFixed(1) + " … " + m.max[0].toFixed(1) + " mm"],
+    ["Y", m.min[1].toFixed(1) + " … " + m.max[1].toFixed(1) + " mm"],
+    ["Z", m.min[2].toFixed(2) + " … " + m.max[2].toFixed(2) + " mm"],
+  ];
+  const warn = (m.min[0] < 0 || m.min[1] < 0 || m.max[0] > 230 || m.max[1] > 250 || m.max[2] > 235)
+    ? `<div style="color:#f36;margin-top:6px">Achtung: liegt außerhalb des A250-Bauraums (230 × 250 × 235 mm)!</div>` : "";
+  el.innerHTML = rows.map(r => `<div><span>${r[0]}</span><span>${r[1]}</span></div>`).join("") + warn;
+}
+function updateLayerLabel() {
+  if (!model) return;
+  const L = +document.getElementById("layer").value;
+  document.getElementById("layerVal").textContent = `${L + 1} / ${model.layerStarts.length}`;
+  document.getElementById("zVal").textContent = model.layerZ[L].toFixed(2);
+}
+function setView(v) {
+  const views = { iso: [-0.6, 0.6], top: [0, Math.PI / 2], front: [0, 0.0001], side: [-Math.PI / 2, 0.0001] };
+  [cam.yaw, cam.pitch] = views[v]; cam.panX = cam.panY = 0; cam.dist = 1; redraw();
+}
+function fitCamera() {
+  if (!model) { cam.center = [115, 125, 0]; cam.radius = 170; return; }
+  cam.center = [0, 1, 2].map(i => (model.min[i] + model.max[i]) / 2);
+  cam.radius = Math.max(20, 0.62 * Math.hypot(model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]));
+  cam.dist = 1; cam.panX = cam.panY = 0;
+}
+function loadText(text, name) {
+  const busy = document.getElementById("busy");
+  busy.style.display = "block";
+  setTimeout(() => {
+    const t0 = performance.now();
+    model = parseGcode(text);
+    if (!model.extKind.length) { busy.textContent = "keine Druckbewegungen gefunden"; model = null; return; }
+    uploadModel(); setStats(); fitCamera();
+    const sl = document.getElementById("layer");
+    sl.max = model.layerStarts.length - 1; sl.value = sl.max;
+    document.getElementById("progress").value = 1000;
+    updateLayerLabel();
+    document.getElementById("fname").textContent = name + `  (${((performance.now() - t0) / 1000).toFixed(1)} s)`;
+    document.getElementById("drop").classList.add("hidden");
+    busy.style.display = "none";
+    redraw();
+  }, 20);
+}
+function loadFile(file) {
+  const r = new FileReader();
+  document.getElementById("busy").style.display = "block";
+  r.onload = () => loadText(r.result, file.name);
+  r.readAsText(file);
+}
+document.getElementById("file").addEventListener("change", e => e.target.files[0] && loadFile(e.target.files[0]));
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+["layer", "progress", "only", "travel"].forEach(id =>
+  document.getElementById(id).addEventListener("input", () => { updateLayerLabel(); redraw(); }));
+document.getElementById("colorMode").addEventListener("change", () => { uploadColors(); redraw(); });
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+function stepLayer(d) { const sl = document.getElementById("layer");
+  sl.value = Math.min(+sl.max, Math.max(0, +sl.value + d)); document.getElementById("progress").value = 1000;
+  updateLayerLabel(); redraw(); }
+document.getElementById("prev").onclick = () => stepLayer(-1);
+document.getElementById("next").onclick = () => stepLayer(1);
+let playTimer = null;
+document.getElementById("play").onclick = e => {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; e.target.textContent = "▶ Abspielen"; return; }
+  if (!model) return;
+  const sl = document.getElementById("layer");
+  if (+sl.value >= +sl.max) sl.value = 0;
+  e.target.textContent = "■ Stopp";
+  playTimer = setInterval(() => {
+    if (+sl.value >= +sl.max) { clearInterval(playTimer); playTimer = null; e.target.textContent = "▶ Abspielen"; return; }
+    stepLayer(1);
+  }, 60);
+};
+window.addEventListener("keydown", e => {
+  if (e.key === "ArrowUp" || e.key === "PageUp") stepLayer(1);
+  if (e.key === "ArrowDown" || e.key === "PageDown") stepLayer(-1);
+});
+// Maus
+let drag = null;
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+window.addEventListener("mouseup", () => drag = null);
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { cam.panX += 2 * dx / canvas.clientWidth; cam.panY -= 2 * dy / canvas.clientHeight; }
+  else { cam.yaw -= dx * 0.008; cam.pitch = Math.min(Math.PI / 2, Math.max(-Math.PI / 2, cam.pitch + dy * 0.008)); }
+  redraw();
+});
+canvas.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.001); cam.dist = Math.min(5, Math.max(0.02, cam.dist)); redraw(); }, { passive: false });
+canvas.addEventListener("dblclick", () => { fitCamera(); setView("iso"); });
+window.addEventListener("resize", redraw);
+// Laden per URL-Parameter ?file=pfad (z. B. über einen lokalen Webserver)
+uploadBed(); fitCamera(); redraw();
+const qp = new URLSearchParams(location.search).get("file");
+if (qp) fetch(qp).then(r => r.text()).then(t => loadText(t, qp.split("/").pop()));
+window.loadGcodeText = loadText;
+</script>
+</body>
+</html>
