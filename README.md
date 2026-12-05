@@ -3,6 +3,8 @@ Slicer für den Vasenmodus mit mehreren Wänden – Python, Zieldrucker Snapmake
 
 **Neu in 2.9.0:** mehrwandiger Vasenmodus `--multi-vase` (Außenwand als nahtlose Helix, Innenwände verschachtelt) inklusive Konturreparatur für nicht wasserdichte STL-Modelle. Details: [README_2.9.0.md](README_2.9.0.md), Schnellstart: `run_multivase.bat`.
 
+**Anleitung zum Lesen im Browser:** [ANLEITUNG.html](ANLEITUNG.html) (Doppelklick, bebildert).
+
 Tests: `PYTHONPATH=src python -m unittest discover -s tests`
 
 ---
