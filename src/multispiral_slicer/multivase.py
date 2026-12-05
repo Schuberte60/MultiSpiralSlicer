@@ -68,6 +68,10 @@ class MultiVaseSettings:
     gap_tolerance: float = 0.3
     max_overhang_angle: float = 0.0
     fill_missing_mm: float = 0.0
+    sleeve_position: str = "none"     # "none", "top", "bottom"
+    sleeve_height: float = 5.0
+    sleeve_clearance: float = 0.5
+    sleeve_angle: float = 45.0
     bridge_openings: float = 0.0
     top_taper: bool = True
     print_speed: float = 1800.0          # mm/min
@@ -102,6 +106,11 @@ class MultiVaseSettings:
             raise ValueError("Bodenschichten müssen zwischen 0 und 50 liegen.")
         if self.transition_length < 0 or self.retract_length < 0 or self.end_z_lift < 0:
             raise ValueError("Übergangslänge, Retraktion und End-Anhebung müssen >= 0 sein.")
+        if self.sleeve_position not in ("none", "top", "bottom"):
+            raise ValueError("Manschette: none, top oder bottom.")
+        if self.sleeve_position != "none" and (self.sleeve_height <= 0 or self.sleeve_clearance < 0
+                                               or not 10 <= self.sleeve_angle <= 70):
+            raise ValueError("Manschette: Höhe > 0, Spiel >= 0, Schulterwinkel 10..70 Grad.")
         if not 0 < self.min_area_ratio < 1:
             raise ValueError("min_area_ratio muss zwischen 0 und 1 liegen.")
         if not 0 <= self.fan_percent <= 100:
@@ -246,7 +255,7 @@ def build_slices(mesh: trimesh.Trimesh, s: MultiVaseSettings) -> tuple[list[Slic
             pending = []
         core, _ = _inset(main, s.line_width * s.walls)
         info["ignored_islands_max"] = max(info["ignored_islands_max"], islands)
-        raw.append(("real", z, insets, core, main.area))
+        raw.append(("real", z, insets, core, main.area, main))
         previous_area = main.area
         previous_main = main
     if pending:
@@ -255,6 +264,7 @@ def build_slices(mesh: trimesh.Trimesh, s: MultiVaseSettings) -> tuple[list[Slic
     if sum(1 for r in raw if r[0] == "real") < 2:
         raise ValueError("Zu wenige druckbare Schichten für den Vasenmodus: " + info["stop_reason"])
 
+    _add_sleeve(raw, s, info)
     real = [r for r in raw if r[0] == "real"]
     perimeter = max(r[2][0].exterior.length for r in real)
     count = int(np.clip(math.ceil(perimeter / s.segment_length), 64, 6000))
@@ -266,7 +276,7 @@ def build_slices(mesh: trimesh.Trimesh, s: MultiVaseSettings) -> tuple[list[Slic
         if entry[0] == "interp":
             waiting.append(entry[1])
             continue
-        _, z, insets, core, area = entry
+        _, z, insets, core, area = entry[:5]
         rings = [_resample_ring(p, count) for p in insets]
         if not slices:
             rings[0] = np.roll(rings[0], -_start_index(rings[0], s.start_angle_deg), axis=0)
@@ -298,6 +308,66 @@ def build_slices(mesh: trimesh.Trimesh, s: MultiVaseSettings) -> tuple[list[Slic
     info["model_height"] = z_max - z_min
     info["layers"] = len(slices)
     return slices, info
+
+
+def _add_sleeve(raw: list, s: MultiVaseSettings, info: dict) -> None:
+    """Steck-/Klebemanschette oben oder unten als zusätzliche Schichten anfügen.
+
+    Die Manschette ist um (Wandstärke + Spiel) gegenüber der Segmentkontur
+    eingezogen, damit das Nachbarsegment darüber/darunter passt. Weil dieser
+    Einzug nicht mit den Segmentwänden überlappt, wird ein Übergangsring
+    (Schulter) mit ``sleeve_angle`` gedruckt. Das Segment selbst bleibt
+    unverändert; bei "bottom" wird es um Manschette + Schulter angehoben.
+    """
+    info["sleeve"] = None
+    if s.sleeve_position == "none":
+        return
+    h = s.layer_height
+    inset = s.walls * s.line_width + s.sleeve_clearance
+    per_layer = h * math.tan(math.radians(s.sleeve_angle))
+    ramp_n = max(1, int(math.ceil(inset / per_layer)))
+    sleeve_n = max(1, int(round(s.sleeve_height / h)))
+    real = [r for r in raw if r[0] == "real"]
+
+    def entry(z, poly):
+        insets = []
+        for wall in range(s.walls):
+            ring_poly, _ = _inset(poly, s.line_width * (wall + 0.5))
+            if ring_poly is None or ring_poly.exterior.length < 4 * s.line_width:
+                raise ValueError("Kontur ist für die Manschette (Wände + Spiel) zu klein.")
+            insets.append(ring_poly)
+        core, _ = _inset(poly, s.line_width * s.walls)
+        return ("real", z, insets, core, poly.area, poly)
+
+    def shrink(poly, d):
+        parts = _polygon_parts(poly.buffer(-d, join_style="round", quad_segs=8))
+        if not parts:
+            raise ValueError("Kontur ist für die Manschette zu klein.")
+        return Polygon(max(parts, key=lambda q: q.area).exterior)
+
+    if s.sleeve_position == "top":
+        base, z = real[-1][5], real[-1][1]
+        for k in range(1, ramp_n + 1):
+            z += h
+            raw.append(entry(z, shrink(base, inset * k / ramp_n)))
+        sleeve_poly = shrink(base, inset)
+        for _ in range(sleeve_n):
+            z += h
+            raw.append(entry(z, sleeve_poly))
+    elif s.sleeve_position == "bottom":
+        base, z0 = real[0][5], real[0][1]
+        extra = sleeve_n + ramp_n
+        shifted = [(r[0], r[1] + extra * h) + tuple(r[2:]) for r in raw]
+        sleeve_poly = shrink(base, inset)
+        new = [entry(z0 + i * h, sleeve_poly) for i in range(sleeve_n)]
+        for k in range(1, ramp_n + 1):
+            new.append(entry(z0 + (sleeve_n + k - 1) * h, shrink(base, inset * (1 - k / (ramp_n + 1)))))
+        raw[:] = new + shifted
+    else:
+        raise ValueError("sleeve_position muss none, top oder bottom sein.")
+    info["sleeve"] = {"position": s.sleeve_position, "inset_mm": inset,
+                      "sleeve_layers": sleeve_n, "shoulder_layers": ramp_n,
+                      "height_mm": sleeve_n * h, "shoulder_height_mm": ramp_n * h}
 
 
 # --------------------------------------------------------------------------
@@ -639,6 +709,12 @@ def build_parser():
                    help="Einwärts-Stufen der Außenkontur auf diesen Winkel (Grad ab Senkrechte) begrenzen; 0 = aus, typisch 45.")
     p.add_argument("--fill-missing-layers", type=float, default=0.0,
                    help="Höhenbänder ohne geschlossene Kontur bis zu dieser Höhe (mm) aus den Nachbarschichten interpolieren; 0 = aus.")
+    p.add_argument("--sleeve", choices=["none", "top", "bottom"], default="none",
+                   help="Steck-/Klebemanschette: none, top (oben) oder bottom (unten, Segment wird angehoben).")
+    p.add_argument("--sleeve-height", type=float, default=5.0, help="Manschettenhöhe in mm.")
+    p.add_argument("--sleeve-clearance", type=float, default=0.5, help="Radiales Spiel je Seite in mm.")
+    p.add_argument("--sleeve-angle", type=float, default=45.0,
+                   help="Neigung der Schulter zwischen Segment und Manschette in Grad ab Senkrechte.")
     p.add_argument("--no-top-taper", action="store_true", help="Keinen auslaufenden Abschlussring drucken.")
     p.add_argument("--print-speed", type=float, default=30.0, help="Druckgeschwindigkeit mm/s.")
     p.add_argument("--first-layer-speed", type=float, default=20.0, help="Erste Schicht mm/s.")
@@ -664,7 +740,9 @@ def run(args) -> dict:
         transition_length=args.transition_length, start_angle_deg=args.start_angle,
         min_area_ratio=args.min_area_ratio, max_height=args.max_height,
         gap_tolerance=args.gap_tolerance, max_overhang_angle=args.max_overhang_angle,
-        fill_missing_mm=args.fill_missing_layers, bridge_openings=args.bridge_openings,
+        fill_missing_mm=args.fill_missing_layers, sleeve_position=args.sleeve,
+        sleeve_height=args.sleeve_height, sleeve_clearance=args.sleeve_clearance,
+        sleeve_angle=args.sleeve_angle, bridge_openings=args.bridge_openings,
         top_taper=not args.no_top_taper, print_speed=args.print_speed * 60,
         first_layer_speed=args.first_layer_speed * 60, travel_speed=args.travel_speed * 60,
         retract_length=args.retract_length, nozzle_temperature=args.nozzle_temperature,
@@ -706,6 +784,10 @@ def run(args) -> dict:
          + ", ".join(f"Z={a:.1f}..{b:.1f} mm" for a, b in i['interpolated_ranges'])
          + " (dort hat das Modell keine geschlossene Außenwand - Form prüfen)"
          if i.get('interpolated_layers') else "Interpolierte Schichten: keine"),
+        (f"Manschette {'oben' if i['sleeve']['position'] == 'top' else 'unten'}: {i['sleeve']['height_mm']:.1f} mm hoch, "
+         f"Einzug {i['sleeve']['inset_mm']:.2f} mm (Wände + Spiel), Schulter {i['sleeve']['shoulder_height_mm']:.1f} mm"
+         + (" - Segment um Manschette + Schulter angehoben" if i['sleeve']['position'] == 'bottom' else "")
+         if i.get('sleeve') else "Manschette: keine"),
         (f"Überhang-Rampe: {i['ramp_layers']} Schichten ergänzt (Z={min(i['ramp_z']):.1f}..{max(i['ramp_z']):.1f} mm)"
          if i.get('ramp_layers') else "Überhang-Rampe: keine Schicht verändert"),
         f"Z-Monotonie im Spiralteil: OK (maximaler Rückgang {drop:.4f} mm)",

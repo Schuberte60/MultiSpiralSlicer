@@ -152,5 +152,36 @@ class FillMissingLayerTests(unittest.TestCase):
         self.assertIn("nicht interpoliert", info3["stop_reason"])
 
 
+class SleeveTests(unittest.TestCase):
+    def _run(self, position):
+        s = MultiVaseSettings(walls=3, segment_length=0.8, sleeve_position=position)
+        slices, info = build_slices(_cylinder(height=6.0, radius=15.0), s)
+        return s, slices, info
+
+    def _radius(self, sl):
+        return float(np.mean(np.linalg.norm(sl.walls[0], axis=1)))
+
+    def test_top_sleeve(self):
+        s, slices, info = self._run("top")
+        self.assertEqual(info["sleeve"]["sleeve_layers"], 25)
+        self.assertAlmostEqual(slices[-1].z, 6.0 + (25 + info["sleeve"]["shoulder_layers"]) * 0.2, places=6)
+        self.assertAlmostEqual(self._radius(slices[-1]), 15.0 - 0.2 - 1.7, delta=0.05)
+        self.assertAlmostEqual(self._radius(slices[0]), 15.0 - 0.2, delta=0.05)
+        radii = [self._radius(x) for x in slices]
+        steps = np.abs(np.diff(radii))
+        self.assertLess(float(steps.max()), 0.2 * np.tan(np.radians(45)) + 0.02)
+
+    def test_bottom_sleeve(self):
+        s, slices, info = self._run("bottom")
+        self.assertAlmostEqual(self._radius(slices[0]), 15.0 - 0.2 - 1.7, delta=0.05)
+        self.assertAlmostEqual(self._radius(slices[-1]), 15.0 - 0.2, delta=0.05)
+        extra = info["sleeve"]["sleeve_layers"] + info["sleeve"]["shoulder_layers"]
+        self.assertEqual(len(slices), 30 + extra)
+        radii = [self._radius(x) for x in slices]
+        self.assertLess(float(np.abs(np.diff(radii)).max()), 0.22)
+        plan = plan_multivase(slices, s, info)
+        self.assertEqual(check_monotonic_z(plan, plan.info["flat_layers"]), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -35,6 +35,17 @@ Empfehlung für R-Seg1_glatt: `--fill-missing-layers 10`.
 
 Empfehlung für r-seg1a: `--bridge-openings 15 --max-overhang-angle 45`. Das STL selbst wird nicht verändert.
 
+## Steck-/Klebemanschette oben oder unten
+
+| Parameter | Standard | Bedeutung |
+|---|---:|---|
+| `--sleeve` | none | `top` = Manschette oben, `bottom` = unten (Segment wird um Manschette + Schulter angehoben) |
+| `--sleeve-height` | 5.0 mm | Höhe der Manschette |
+| `--sleeve-clearance` | 0.5 mm | Spiel je Seite; Einzug = Wände × Linienbreite + Spiel (Standard 1,7 mm) |
+| `--sleeve-angle` | 45° | Neigung der Schulter zwischen Segment und Manschette |
+
+Die Manschette ist so weit eingezogen, dass das Nachbarsegment (gleiche Wandzahl) darübergeschoben werden kann. Weil sie dadurch nicht auf den Segmentwänden aufliegt, druckt der Slicer eine schräge Schulter (rund 1,8 mm hoch). An der Fuge bleibt außen eine kleine Kerbe, die beim Kleben gefüllt wird.
+
 ## Aufruf
 
 Doppelklick auf `run_multivase.bat` (Einstellungen am Anfang der Datei) oder:

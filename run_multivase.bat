@@ -23,6 +23,10 @@ rem Einwaerts-Stufen (z.B. Lufteinlass) als Rampe mit max. Winkel in Grad drucke
 set "MAX_OVERHANG_ANGLE=45"
 rem Hoehenbaender ohne geschlossene Aussenwand bis FILL_MISSING_LAYERS mm aus den Nachbarschichten interpolieren (0 = aus)
 set "FILL_MISSING_LAYERS=10"
+rem Steck-/Klebemanschette: none = keine, top = oben, bottom = unten (Segment wird angehoben)
+set "SLEEVE=none"
+set "SLEEVE_HEIGHT=5.0"
+set "SLEEVE_CLEARANCE=0.5"
 rem Ohne GCODE_ORIGIN wird das Modell automatisch mittig auf das Bett gelegt (Z-min = 0).
 set "GCODE_ORIGIN="
 
@@ -37,7 +41,7 @@ for %%F in ("%MODEL_FILE%") do set "MODEL_NAME=%%~nF"
 set "ORIGIN_ARG="
 if not "%GCODE_ORIGIN%"=="" set "ORIGIN_ARG=--gcode-origin %GCODE_ORIGIN%"
 
-.venv\Scripts\python.exe -m multispiral_slicer "%MODEL_FILE%" --multi-vase --walls %WALLS% --line-width %LINE_WIDTH% --layer-height %LAYER_HEIGHT% --first-layer-height %FIRST_LAYER_HEIGHT% --bottom-layers %BOTTOM_LAYERS% --print-speed %PRINT_SPEED% --first-layer-speed %FIRST_LAYER_SPEED% --nozzle-temperature %NOZZLE_TEMPERATURE% --bed-temperature %BED_TEMPERATURE% --fan-percent %FAN_PERCENT% --retract-length %RETRACT_LENGTH% --gap-tolerance %GAP_TOLERANCE% --bridge-openings %BRIDGE_OPENINGS% --max-overhang-angle %MAX_OVERHANG_ANGLE% --fill-missing-layers %FILL_MISSING_LAYERS% --gcode-output "output\%MODEL_NAME%_multivase.gcode" %ORIGIN_ARG%
+.venv\Scripts\python.exe -m multispiral_slicer "%MODEL_FILE%" --multi-vase --walls %WALLS% --line-width %LINE_WIDTH% --layer-height %LAYER_HEIGHT% --first-layer-height %FIRST_LAYER_HEIGHT% --bottom-layers %BOTTOM_LAYERS% --print-speed %PRINT_SPEED% --first-layer-speed %FIRST_LAYER_SPEED% --nozzle-temperature %NOZZLE_TEMPERATURE% --bed-temperature %BED_TEMPERATURE% --fan-percent %FAN_PERCENT% --retract-length %RETRACT_LENGTH% --gap-tolerance %GAP_TOLERANCE% --bridge-openings %BRIDGE_OPENINGS% --max-overhang-angle %MAX_OVERHANG_ANGLE% --fill-missing-layers %FILL_MISSING_LAYERS% --sleeve %SLEEVE% --sleeve-height %SLEEVE_HEIGHT% --sleeve-clearance %SLEEVE_CLEARANCE% --gcode-output "output\%MODEL_NAME%_multivase.gcode" %ORIGIN_ARG%
 if errorlevel 1 (
   echo FEHLER bei der G-Code-Erzeugung.
   pause
